@@ -136,6 +136,7 @@ function renderShell() {
     <header class="top">
       <div class="logo">${LOGO}</div>
       <button class="gsel" id="gsel" title="Changer de serveur"></button>
+      <label class="zoom" title="Taille des sons (double-clic : normal)">${icon('grid', 'i sm')}<input type="range" id="zoom" min="50" max="150" step="5" aria-label="Taille des sons"></label>
       <div class="vc" id="vc"></div>
       <button class="me" id="me" title="Compte"></button>
     </header>
@@ -145,7 +146,29 @@ function renderShell() {
   $('#gsel').onclick = pickGuild;
   $('#me').onclick = accountMenu;
   $('#stopSounds').onclick = () => control('stopSounds');
+  setupZoom();
   renderTop(); renderBoard();
+}
+
+// Échelle de la grille : 50 % (beaucoup de sons à l'écran) → 150 % (gros boutons), mémorisée sur l'appareil
+function setupZoom() {
+  const r = $('#zoom');
+  const apply = (v) => {
+    v = Math.min(150, Math.max(50, Math.round(v / 5) * 5));
+    r.value = v;
+    r.style.setProperty('--p', `${v - 50}%`);
+    document.documentElement.style.setProperty('--z', v / 100);
+    document.body.classList.toggle('dense', v < 80);
+    store.set('pz_zoom', v === 100 ? null : String(v));
+  };
+  apply(Number(store.get('pz_zoom')) || 100);
+  r.oninput = () => apply(Number(r.value));
+  r.ondblclick = () => apply(100);
+  $('#board').addEventListener('wheel', (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    apply(Number(r.value) - Math.sign(e.deltaY) * 5);
+  }, { passive: false });
 }
 
 function renderTop() {

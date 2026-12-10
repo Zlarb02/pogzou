@@ -221,3 +221,21 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 .keys{display:grid;gap:6px;padding:10px 12px;margin:4px 0;border-radius:8px;background:var(--bg2);font-size:13px;color:var(--tx2)}
 .keys b{color:var(--hd)}
 @media (max-width:600px){.nudge span{display:none}.tbar{flex-wrap:wrap}.nudge{margin-left:0;width:100%;justify-content:space-between}.actions{flex-wrap:wrap}.actions #reset{width:100%}}
+
+/* ───── Échelle de la grille (curseur du header, --z de 0.5 à 1.5) ───── */
+.zoom{display:flex;align-items:center;gap:6px;color:var(--tx2);margin-left:auto}
+.zoom input{width:90px}
+.zoom+.vc{margin-left:12px}
+.pads{grid-template-columns:repeat(auto-fill,minmax(calc(140px * var(--z,1)),1fr));gap:calc(10px * var(--z,1))}
+.pad{min-height:calc(96px * var(--z,1));padding:calc(12px * var(--z,1)) calc(12px * var(--z,1)) calc(10px * var(--z,1));font-size:calc(15px * clamp(.8, var(--z,1), 1.2))}
+.pad .e{font-size:calc(28px * var(--z,1))}
+body.dense .pad{gap:2px;border-radius:8px}
+body.dense .pad .m,body.dense .pad .fav{display:none}
+body.dense .pad .n{-webkit-line-clamp:2;padding-right:0}
+body.dense .pad .key{display:none}
+@media (max-width:700px){
+  .zoom input{width:56px}
+  .pads{grid-template-columns:repeat(auto-fill,minmax(calc(104px * var(--z,1)),1fr));gap:calc(8px * var(--z,1))}
+  .pad{min-height:calc(88px * var(--z,1));padding:calc(10px * var(--z,1))}
+  .pad .e{font-size:calc(24px * var(--z,1))}
+}
