@@ -335,7 +335,8 @@ function soundMenu(id) {
       <button data-a="preview">${icon('play')}Écouter juste pour moi</button>
       <button data-a="fav">${icon('star')}${fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}</button>
       <a class="mi" href="${esc(s.url)}" download="${esc(s.name)}.mp3">${icon('down')}Télécharger</a>
-      ${mine ? `<button data-a="edit">${icon('dots')}Modifier</button><button data-a="del" class="danger">${icon('x')}Supprimer</button>` : ''}
+      <button data-a="edit">${icon('dots')}${mine ? 'Modifier, recadrer, volume' : 'Recadrer, volume'}</button>
+      ${mine ? `<button data-a="del" class="danger">${icon('x')}Supprimer</button>` : ''}
     </div>`, (box, close, onClose) => {
     onClose(() => preview?.pause());
     box.onclick = async (e) => {
@@ -363,22 +364,57 @@ const emojiField = (value = '') => `<label>Emoji<div class="emo"><input type="te
 const bindEmoji = (box, f) => { $('.picks', box).onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) f.emoji.value = f.emoji.value === b.dataset.e ? '' : b.dataset.e; }; };
 
 function editSoundSheet(s) {
-  sheet(`<h3>Modifier</h3><p class="lead">${esc(s.name)}</p>
+  const canMeta = s.createdBy?.id === S.user.id || S.meG.admin;
+  const max = S.limits.maxSeconds || 30;
+  sheet(`<h3>${s.emoji ? esc(s.emoji) + ' ' : ''}${esc(s.name)}</h3><p class="lead">${s.src ? 'Recadre et règle le volume. L’original est gardé : tu peux toujours élargir ou revenir en arrière.' : 'Ancien son sans original : seul le volume est réglable.'}</p>
     <form class="f" id="ef">
-      <label>Nom<input type="text" name="name" maxlength="40" required value="${esc(s.name)}"></label>
+      ${s.src ? '<div class="trim" id="trim"><div class="wload"><span class="spin"></span>Chargement de l’original…</div></div>' : ''}
+      ${volumeField(s.volume)}
+      ${canMeta ? `<label>Nom<input type="text" name="name" maxlength="40" required value="${esc(s.name)}"></label>
       ${emojiField(s.emoji || '')}
-      <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" value="${esc(s.category)}"><datalist id="cats">${catOptions()}</datalist></label>
-      <label>Volume <span id="vv">${Math.round(s.volume * 100)} %</span><input type="range" name="volume" min="5" max="200" value="${Math.round(s.volume * 100)}"></label>
-      <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn">Enregistrer</button></div>
-    </form>`, (box, close) => {
+      <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" value="${esc(s.category)}"><datalist id="cats">${catOptions()}</datalist></label>` : ''}
+      <div class="actions">${s.src ? '<button type="button" class="btn ghost" id="reset" title="Revenir au cadrage enregistré">Annuler les changements</button>' : ''}<span class="sp"></span><button type="button" class="btn ghost" data-close>Fermer</button><button class="btn" id="go">Enregistrer</button></div>
+    </form>`, (box, close, onClose) => {
     const f = $('#ef', box);
-    bindEmoji(box, f);
-    const r = f.volume; const upd = () => { $('#vv', box).textContent = `${r.value} %`; r.style.setProperty('--p', `${(r.value - 5) / 1.95}%`); }; r.oninput = upd; upd();
+    if (canMeta) bindEmoji(box, f);
+    const vol = bindVolume(box, f);
+    let trimmer = null; let pv = null;
+    onClose(() => { trimmer?.destroy(); pv?.pause(); });
+    if (s.src) {
+      loadSource(s.src.url).then((buf) => {
+        if (!box.isConnected) return;
+        trimmer = makeTrimmer($('#trim', box), buf, max, { start: s.src.start, end: s.src.end, gain: vol });
+        $('#reset', box).onclick = () => { trimmer.set(s.src.start, s.src.end); f.volume.value = Math.round(s.volume * 100); f.volume.oninput(); };
+      }).catch(() => { if (box.isConnected) $('#trim', box).innerHTML = '<p class="note">Impossible de charger l’original. Le volume reste réglable.</p>'; });
+    } else {
+      // pas d'original : on écoute le clip actuel au volume choisi
+      vol.onPreview = () => { pv?.pause(); pv = new Audio(s.url); pv.volume = Math.min(1, vol() * 0.8); pv.play().catch(() => {}); };
+    }
     f.onsubmit = async (e) => {
       e.preventDefault();
-      try { await api(`/api/g/${S.guild.id}/sounds/${s.id}`, { method: 'PATCH', body: { name: f.name.value, emoji: f.emoji.value, category: f.category.value, volume: r.value / 100 } }); close(); toast('Enregistré.', 'ok'); } catch (err) { toast(esc(err.message), 'err'); }
+      const body = { volume: vol() };
+      if (trimmer) { body.start = +trimmer.start.toFixed(2); body.end = +trimmer.end.toFixed(2); }
+      if (canMeta) Object.assign(body, { name: f.name.value, emoji: f.emoji.value, category: f.category.value });
+      const go = $('#go', box); go.disabled = true; go.innerHTML = '<span class="spin"></span>Enregistrement…';
+      try { await api(`/api/g/${S.guild.id}/sounds/${s.id}`, { method: 'PATCH', body }); close(); toast('Enregistré.', 'ok'); } catch (err) { toast(esc(err.message), 'err'); go.disabled = false; go.textContent = 'Enregistrer'; }
     };
-  });
+  }, { wide: true });
+}
+
+/** Curseur de volume du son (5 à 200 %), réutilisé par l'ajout et l'édition. */
+const volumeField = (v = 1) => `<label>Volume <span class="vv">${Math.round(v * 100)} %</span><div class="vrow"><input type="range" name="volume" min="5" max="200" value="${Math.round(v * 100)}"><button type="button" class="btn ghost sm" data-vprev>${icon('play')}Tester</button></div></label>`;
+function bindVolume(box, f) {
+  const r = f.volume;
+  const get = () => r.value / 100;
+  r.oninput = () => { $('.vv', box).textContent = `${r.value} %`; r.style.setProperty('--p', `${(r.value - 5) / 1.95}%`); get.onChange?.(); };
+  r.oninput();
+  $('[data-vprev]', box).onclick = () => get.onPreview?.();
+  return get;
+}
+const sourceCache = new Map();
+async function loadSource(url) {
+  if (!sourceCache.has(url)) sourceCache.set(url, fetch(url).then((r) => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then((ab) => audioCtx().decodeAudioData(ab)));
+  try { return await sourceCache.get(url); } catch (e) { sourceCache.delete(url); throw e; }
 }
 
 // ───────── Ajout de sons ─────────
@@ -438,12 +474,13 @@ function recordSheet() {
   });
 }
 
-/** Un seul son : forme d'onde, poignées début/fin, écoute, nom, emoji, catégorie. */
+/** Un seul son : forme d'onde, poignées début/fin, volume, écoute, nom, emoji, catégorie. */
 function editorSheet(file, name) {
   const max = S.limits.maxSeconds || 30;
-  sheet(`<h3>Nouveau son</h3><p class="lead" id="fi">${esc(file.name)} · ${(file.size / 1048576).toFixed(1)} Mo</p>
+  sheet(`<h3>Nouveau son</h3><p class="lead" id="fi">${esc(file.name)} · ${(file.size / 1048576).toFixed(1)} Mo · l’original est gardé, tu pourras recadrer plus tard</p>
     <form class="f" id="af">
       <div class="trim" id="trim"><div class="wload"><span class="spin"></span>Lecture du fichier…</div></div>
+      ${volumeField(1)}
       <label>Nom<input type="text" name="name" maxlength="40" placeholder="Ex. Bruh" required value="${esc(name)}"></label>
       ${emojiField()}
       <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" placeholder="Mèmes" value="${esc(defaultCat())}"><datalist id="cats">${catOptions()}</datalist></label>
@@ -451,16 +488,17 @@ function editorSheet(file, name) {
     </form>`, (box, close, onClose) => {
     const f = $('#af', box);
     bindEmoji(box, f);
+    const vol = bindVolume(box, f);
     let trimmer = null; let manual = null;
     onClose(() => trimmer?.destroy());
     if (!name) setTimeout(() => f.name.focus(), 50);
     decodeFile(file).then((buf) => {
       if (!box.isConnected) return;
-      trimmer = makeTrimmer($('#trim', box), buf, max);
+      trimmer = makeTrimmer($('#trim', box), buf, max, { gain: vol });
     }).catch(() => {
       // Format que le navigateur ne sait pas lire : le serveur, lui, saura. On passe en saisie manuelle.
       if (!box.isConnected) return;
-      $('#trim', box).innerHTML = `<p class="note">Aperçu impossible pour ce format, mais le serveur saura le lire. Indique le passage à garder (sinon les ${max} premières secondes).</p>
+      $('#trim', box).innerHTML = `<p class="note">Aperçu impossible pour ce format, mais le serveur saura le lire. Indique le passage à garder (sinon les ${max} premières secondes). Tu pourras recadrer ensuite.</p>
         <div class="row"><label>Début<input type="text" name="start" placeholder="0:00" inputmode="decimal"></label><label>Fin<input type="text" name="end" placeholder="0:05" inputmode="decimal"></label></div>`;
       manual = true;
     });
@@ -469,6 +507,7 @@ function editorSheet(file, name) {
       const fd = new FormData();
       fd.append('file', file);
       for (const k of ['name', 'category', 'emoji']) fd.append(k, f[k].value.trim());
+      fd.append('volume', vol());
       if (trimmer) { fd.append('start', trimmer.start.toFixed(2)); fd.append('end', trimmer.end.toFixed(2)); } else if (manual) { fd.append('start', f.start.value.trim()); fd.append('end', f.end.value.trim()); }
       const go = $('#go', box); go.disabled = true; go.innerHTML = '<span class="spin"></span>Envoi…';
       try { const s = await api(`/api/g/${S.guild.id}/sounds`, { method: 'POST', form: fd }); close(); toast(`${s.emoji ? esc(s.emoji) + ' ' : ''}<b>${esc(s.name)}</b> ajouté. Fais péter.`, 'ok'); } catch (err) { toast(esc(err.message), 'err', 5000); go.disabled = false; go.textContent = 'Ajouter'; }
@@ -516,61 +555,80 @@ async function decodeFile(file) {
   return await audioCtx().decodeAudioData(ab);
 }
 
-/** Forme d'onde + sélection glissable + écoute de la sélection. */
-function makeTrimmer(root, buf, max) {
+/**
+ * Éditeur de découpe : forme d'onde, sélection glissable, zoom, réglage fin, écoute au volume final.
+ * opts.start/end : sélection initiale · opts.gain() : volume choisi (1 = normal)
+ */
+function makeTrimmer(root, buf, max, opts = {}) {
   const dur = buf.duration;
   let start = 0; let end = Math.min(dur, max);
-  root.innerHTML = `<div class="wave"><canvas></canvas><div class="sel"><i class="h a"></i><i class="h b"></i></div><div class="ph" hidden></div></div>
-    <div class="tbar"><button type="button" class="ib big" data-play aria-label="Écouter la sélection">${icon('play')}</button>
+  if (opts.start != null) { start = opts.start; end = opts.end ?? start + max; }
+  let v0 = 0; let v1 = dur; // fenêtre visible (zoom)
+  root.innerHTML = `<div class="wave" tabindex="0" aria-label="Forme d'onde : glisse pour choisir le passage"><canvas></canvas><div class="sel"><i class="h a"></i><i class="h b"></i></div><div class="ph" hidden></div></div>
+    <div class="wscale"><span data-v0></span><button type="button" class="zoom" data-zoom></button><span data-v1></span></div>
+    <div class="tbar"><button type="button" class="ib big" data-play aria-label="Écouter la sélection (Espace)">${icon('play')}</button>
     <div class="tt"><b data-len></b><span data-range></span></div>
-    <div class="nudge"><button type="button" data-n="a-">‹</button><span>début</span><button type="button" data-n="a+">›</button><button type="button" data-n="b-">‹</button><span>fin</span><button type="button" data-n="b+">›</button></div></div>
-    ${dur > max ? `<p class="note">Le fichier fait ${secs(dur)} : glisse la zone sur le passage à garder (${max} s max).</p>` : ''}`;
+    <div class="nudge"><span>début</span><button type="button" data-n="a-1">«</button><button type="button" data-n="a-">‹</button><button type="button" data-n="a+">›</button><button type="button" data-n="a+1">»</button>
+    <span>fin</span><button type="button" data-n="b-1">«</button><button type="button" data-n="b-">‹</button><button type="button" data-n="b+">›</button><button type="button" data-n="b+1">»</button></div></div>
+    <p class="note" data-note></p>`;
   const wave = $('.wave', root); const cv = $('canvas', root); const sel = $('.sel', root); const ph = $('.ph', root);
   const W = () => wave.clientWidth;
+  const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
+  const rate = buf.sampleRate;
 
-  // pics par pixel (calculés une fois, redessinés au redimensionnement)
-  let peaks = []; let peaksW = 0;
-  const computePeaks = (w) => {
-    const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
-    const n = chans[0].length; const step = n / w; const out = new Float32Array(w);
-    let top = 0;
-    for (let x = 0; x < w; x++) {
-      let m = 0; const a = Math.floor(x * step); const b = Math.min(n, Math.floor((x + 1) * step));
-      const inc = Math.max(1, Math.floor((b - a) / 400)); // échantillonnage : rapide même sur 10 min
-      for (const d of chans) for (let i = a; i < b; i += inc) { const v = Math.abs(d[i]); if (v > m) m = v; }
-      out[x] = m; if (m > top) top = m;
-    }
-    return out.map((v) => v / (top || 1));
+  // pics normalisés sur tout le fichier (même échelle quel que soit le zoom)
+  let top = 0;
+  { const d = chans[0]; const inc = Math.max(1, Math.floor(d.length / 200000)); for (const c of chans) for (let i = 0; i < c.length; i += inc) { const v = Math.abs(c[i]); if (v > top) top = v; } }
+  top ||= 1;
+  const peakAt = (t0, t1) => {
+    const a = Math.max(0, Math.floor(t0 * rate)); const b = Math.min(chans[0].length, Math.ceil(t1 * rate));
+    const inc = Math.max(1, Math.floor((b - a) / 300)); let m = 0;
+    for (const c of chans) for (let i = a; i < b; i += inc) { const v = Math.abs(c[i]); if (v > m) m = v; }
+    return m / top;
   };
+  const x2t = (x) => v0 + (x / W()) * (v1 - v0);
+  const t2x = (t) => ((t - v0) / (v1 - v0)) * W();
+
   const draw = () => {
     const w = W(); const h = wave.clientHeight; const dpr = devicePixelRatio || 1;
-    if (w !== peaksW) { peaks = computePeaks(w); peaksW = w; }
     cv.width = w * dpr; cv.height = h * dpr;
     const g = cv.getContext('2d'); g.scale(dpr, dpr);
-    const xa = (start / dur) * w; const xb = (end / dur) * w;
+    const xa = t2x(start); const xb = t2x(end);
     for (let x = 0; x < w; x += 2) {
-      const v = Math.max(0.03, peaks[x]) * (h * 0.9);
+      const v = Math.max(0.03, peakAt(x2t(x), x2t(x + 2))) * (h * 0.9);
       g.fillStyle = x >= xa && x <= xb ? '#c9cdfb' : '#4e5058';
       g.fillRect(x, (h - v) / 2, 1.5, v);
     }
     sel.style.left = `${xa}px`; sel.style.width = `${Math.max(2, xb - xa)}px`;
     $('[data-len]', root).textContent = secs(end - start);
     $('[data-range]', root).textContent = `${clock(start)} → ${clock(end)}`;
+    $('[data-v0]', root).textContent = clock(v0); $('[data-v1]', root).textContent = clock(v1);
+    const zoomed = v1 - v0 < dur - 0.01;
+    $('[data-zoom]', root).textContent = zoomed ? 'Voir tout' : 'Zoomer sur la sélection';
+    $('[data-zoom]', root).hidden = dur < 4;
+    $('[data-note]', root).textContent = dur > max && !zoomed ? `L’original fait ${secs(dur)} : glisse la zone sur le passage à garder (${max} s max).` : '';
   };
   const clampSel = (which) => {
     start = Math.max(0, Math.min(start, dur - 0.1)); end = Math.max(0.1, Math.min(end, dur));
     if (end - start < 0.1) { if (which === 'a') start = end - 0.1; else end = start + 0.1; }
     if (end - start > max) { if (which === 'a') end = start + max; else start = end - max; }
   };
+  const zoomToSel = () => {
+    const pad = Math.max(0.5, (end - start) * 0.6);
+    v0 = Math.max(0, start - pad); v1 = Math.min(dur, end + pad);
+  };
+  // gros original avec petite sélection : on zoome d'office
+  if (dur > 20 && end - start < dur / 3) zoomToSel();
+  $('[data-zoom]', root).onclick = () => { if (v1 - v0 < dur - 0.01) { v0 = 0; v1 = dur; } else zoomToSel(); draw(); };
 
   // glisser : poignée début, poignée fin, ou toute la zone
   let drag = null;
-  const tAt = (clientX) => ((clientX - wave.getBoundingClientRect().left) / W()) * dur;
+  const tAt = (clientX) => x2t(clientX - wave.getBoundingClientRect().left);
   wave.onpointerdown = (e) => {
-    e.preventDefault();
-    const t = tAt(e.clientX); const px = (x) => (x / dur) * W();
-    const da = Math.abs(px(t) - px(start)); const db = Math.abs(px(t) - px(end));
-    if (Math.min(da, db) < 14) drag = { k: da <= db ? 'a' : 'b' };
+    e.preventDefault(); wave.focus();
+    const t = tAt(e.clientX);
+    const da = Math.abs(t2x(t) - t2x(start)); const db = Math.abs(t2x(t) - t2x(end));
+    if (Math.min(da, db) < 16) drag = { k: da <= db ? 'a' : 'b' };
     else if (t > start && t < end) drag = { k: 'move', off: t - start, len: end - start };
     else { drag = { k: t < start ? 'a' : 'b' }; if (drag.k === 'a') start = t; else end = t; clampSel(drag.k); draw(); }
     wave.setPointerCapture(e.pointerId);
@@ -584,38 +642,66 @@ function makeTrimmer(root, buf, max) {
     clampSel(drag.k === 'move' ? 'a' : drag.k); draw();
   };
   wave.onpointerup = wave.onpointercancel = () => { if (drag) { drag = null; playPreview(); } };
+  // molette (PC) : zoom autour du curseur
+  wave.onwheel = (e) => {
+    if (dur < 4) return;
+    e.preventDefault();
+    const t = tAt(e.clientX); const k = e.deltaY > 0 ? 1.25 : 0.8;
+    const span = Math.min(dur, Math.max(1, (v1 - v0) * k));
+    v0 = Math.max(0, Math.min(dur - span, t - (t - v0) * (span / (v1 - v0)))); v1 = v0 + span;
+    draw();
+  };
   $('.nudge', root).onclick = (e) => {
     const n = e.target.closest('[data-n]')?.dataset.n; if (!n) return;
-    const d = n.endsWith('+') ? 0.1 : -0.1;
+    const d = { '-1': -1, '-': -0.05, '+': 0.05, '+1': 1 }[n.slice(1)];
     if (n[0] === 'a') start += d; else end += d;
-    clampSel(n[0]); draw(); playPreview();
+    clampSel(n[0]); draw(); playPreview(n[0]);
   };
 
-  // écoute de la sélection
-  let src = null; let raf = 0;
+  // écoute : au volume final approximatif (égalisation faite côté serveur + volume choisi)
+  let src = null; let raf = 0; let gainNode = null;
   const playBtn = $('[data-play]', root);
+  const levelGain = () => {
+    const a = Math.floor(start * rate); const b = Math.floor(end * rate); const inc = Math.max(1, Math.floor((b - a) / 50000));
+    let sum = 0; let n = 0; let pk = 0;
+    for (const c of chans) for (let i = a; i < b; i += inc) { const v = c[i]; sum += v * v; n++; if (Math.abs(v) > pk) pk = Math.abs(v); }
+    const rms = Math.sqrt(sum / (n || 1)) || 1e-4;
+    return Math.min(0.12 / rms, 0.85 / (pk || 1), 8);
+  };
+  const outGain = () => levelGain() * (opts.gain ? opts.gain() : 1) * 0.8;
+  if (opts.gain) { opts.gain.onChange = () => { if (gainNode) gainNode.gain.value = outGain(); }; opts.gain.onPreview = () => playPreview(); }
   function stopPreview() {
     if (src) { src.onended = null; try { src.stop(); } catch {} src = null; }
     cancelAnimationFrame(raf); ph.hidden = true; playBtn.innerHTML = icon('play');
   }
-  function playPreview() {
+  function playPreview(which) {
     stopPreview();
     const ctx = audioCtx(); ctx.resume();
-    src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
-    const t0 = ctx.currentTime; const a = start; const len = end - start;
+    src = ctx.createBufferSource(); src.buffer = buf;
+    gainNode = ctx.createGain(); gainNode.gain.value = outGain();
+    src.connect(gainNode).connect(ctx.destination);
+    // après un réglage de la fin, on n'écoute que les 1,5 dernières secondes
+    const a = which === 'b' ? Math.max(start, end - 1.5) : start; const len = end - a;
+    const t0 = ctx.currentTime;
     src.start(0, a, len);
     src.onended = stopPreview;
     playBtn.innerHTML = icon('stop'); ph.hidden = false;
-    const step = () => { const p = Math.min(len, ctx.currentTime - t0); ph.style.left = `${((a + p) / dur) * W()}px`; if (src) raf = requestAnimationFrame(step); };
+    const step = () => { const p = Math.min(len, ctx.currentTime - t0); ph.style.left = `${t2x(a + p)}px`; if (src) raf = requestAnimationFrame(step); };
     step();
   }
   playBtn.onclick = () => (src ? stopPreview() : playPreview());
+  const onKey = (e) => {
+    if (e.code !== 'Space' || e.target.closest?.('input[type=text], textarea, button, a')) return;
+    e.preventDefault(); src ? stopPreview() : playPreview();
+  };
+  document.addEventListener('keydown', onKey);
 
   const ro = new ResizeObserver(draw); ro.observe(wave);
   draw();
   return {
     get start() { return start; }, get end() { return end; },
-    destroy() { stopPreview(); ro.disconnect(); },
+    set(a, b) { start = a; end = b; clampSel('b'); zoomToSel(); if (dur <= 20) { v0 = 0; v1 = dur; } draw(); },
+    destroy() { stopPreview(); ro.disconnect(); document.removeEventListener('keydown', onKey); },
   };
 }
 

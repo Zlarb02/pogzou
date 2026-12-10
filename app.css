@@ -190,11 +190,20 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 .tt b{color:var(--hd);font-size:16px;font-variant-numeric:tabular-nums}
 .tt span{color:var(--tx2);font-size:12px;font-variant-numeric:tabular-nums}
 .nudge{margin-left:auto;display:flex;align-items:center;gap:2px;font-size:11px;color:var(--tx2);text-transform:none;letter-spacing:0;font-weight:500}
-.nudge button{width:28px;height:28px;border-radius:6px;background:var(--bg3);color:var(--hd);font-size:16px}
+.nudge button{width:26px;height:28px;border-radius:6px;background:var(--bg3);color:var(--hd);font-size:15px}
 .nudge button:hover{background:var(--bg5)}
-.nudge span{padding:0 4px}
-.nudge span+button{margin-right:0}
-.nudge button:nth-child(3){margin-right:8px}
+.nudge span{padding:0 4px 0 8px}
+.nudge span:first-child{padding-left:0}
+.wave:focus-visible{outline:2px solid var(--bl);outline-offset:2px}
+.wscale{display:flex;align-items:center;justify-content:space-between;margin-top:-4px;font-size:11px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.zoom{font-size:12px;font-weight:600;color:var(--tx2);padding:4px 8px;border-radius:6px}
+.zoom:hover{background:var(--bg4);color:var(--hd)}
+.vrow{display:flex;align-items:center;gap:12px}
+.vrow input{flex:1}
+.vrow .btn{text-transform:none;letter-spacing:0}
+.vrow .btn svg{width:16px;height:16px}
+.vv{font-variant-numeric:tabular-nums;color:var(--hd)}
+.actions .sp{flex:1}
 .note{margin:0;font-size:13px;color:var(--tx2)}
 .rec{display:grid;justify-items:center;gap:12px;padding:16px 0 8px}
 .recbtn{width:88px;height:88px;border-radius:50%;background:var(--bg3);display:grid;place-items:center;box-shadow:inset 0 0 0 3px var(--bg5)}
@@ -211,4 +220,4 @@ input[type=range]::-moz-range-thumb{width:12px;height:12px;border:0;border-radiu
 .batch li.ko .st{color:#f23f43}
 .keys{display:grid;gap:6px;padding:10px 12px;margin:4px 0;border-radius:8px;background:var(--bg2);font-size:13px;color:var(--tx2)}
 .keys b{color:var(--hd)}
-@media (max-width:600px){.nudge span{display:none}.tbar{flex-wrap:wrap}}
+@media (max-width:600px){.nudge span{display:none}.tbar{flex-wrap:wrap}.nudge{margin-left:0;width:100%;justify-content:space-between}.actions{flex-wrap:wrap}.actions #reset{width:100%}}
