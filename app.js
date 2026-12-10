@@ -1,4 +1,4 @@
-// Pogzou — appli web (vanilla JS, aucune dépendance)
+// Soundbot — appli web (vanilla JS, aucune dépendance)
 const API = (window.POGZOU_API || '').replace(/\/$/, '');
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -7,19 +7,17 @@ const store = {
   get(k) { try { return localStorage.getItem(k); } catch { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch {} },
 };
-const fmt = (s) => {
-  if (s == null || !isFinite(s)) return 'live';
-  s = Math.max(0, Math.floor(s));
-  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
-  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
-};
 const PALETTE = ['#5865f2', '#23a55a', '#f0b232', '#eb459e', '#ed4245', '#00a8fc', '#9b84ee', '#3ba55c'];
 const catColor = (c) => { let h = 0; for (const ch of String(c)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
+const secs = (t) => `${(Math.round(t * 10) / 10).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} s`;
+const clock = (t) => { const m = Math.floor(t / 60); const s = t - m * 60; return `${m}:${s.toFixed(1).padStart(4, '0')}`; };
+const EMOJIS = ['😂', '💀', '🔥', '👏', '😱', '🤡', '🐐', '📢', '🚨', '🎺', '🥁', '💩', '🍆', '😈', '🫡', '🤌'];
+const isTouch = matchMedia('(hover: none)').matches;
 
 const S = {
   token: store.get('pz_token'), guildId: store.get('pz_guild'),
-  me: null, guilds: [], guild: null, user: null, state: null, sounds: [], favorites: [], limits: {},
-  cat: store.get('pz_cat') || '★', q: '', tab: store.get('pz_tab') || 'sons', ws: null, wsTry: 0, seeking: false, playing: new Map(),
+  guilds: [], guild: null, user: null, state: null, sounds: [], favorites: [], limits: {},
+  cat: store.get('pz_cat') || '★', q: '', ws: null, wsTry: 0, playing: new Map(), visible: [],
 };
 
 // ───────── Lien magique /appli et retour OAuth ─────────
@@ -44,7 +42,7 @@ async function api(path, { method = 'GET', body, form } = {}) {
   return data;
 }
 const control = (action, value) => api(`/api/g/${S.guild.id}/control`, { method: 'POST', body: { action, value } })
-  .then((r) => { if (r.state) setState(r.state); }).catch((e) => toast(e.message, 'err'));
+  .then((r) => { if (r.state) setState(r.state); }).catch((e) => toast(esc(e.message), 'err'));
 
 function toast(html, kind = '', ms = 3000) {
   const el = document.createElement('div');
@@ -62,6 +60,8 @@ function logout() {
   renderLogin();
 }
 
+const LOGO = 'sound<b>bot</b>';
+
 // ───────── Démarrage ─────────
 async function boot() {
   if (!API) { $('#app').innerHTML = '<div class="boot"><p>config.js : POGZOU_API manquant.</p></div>'; return; }
@@ -73,22 +73,22 @@ async function boot() {
     if (!S.guilds.find((g) => g.id === S.guildId)) S.guildId = (S.guilds.find((g) => g.voice) || S.guilds[0]).id;
     await openGuild(S.guildId);
   } catch (e) {
-    if (S.token) $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">pog<b>zou</b></div><p>${esc(e.message)}</p><button class="btn full" onclick="location.reload()">Réessayer</button></div></div>`;
+    if (S.token) $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">${LOGO}</div><p>${esc(e.message)}</p><button class="btn full" onclick="location.reload()">Réessayer</button></div></div>`;
   }
 }
 
 function renderLogin() {
   $('#app').innerHTML = `<div class="login"><div class="card">
-    <div class="logo">pog<b>zou</b></div>
-    <p>La soundboard sans limite. La musique sans filtre.</p>
+    <div class="logo">${LOGO}</div>
+    <p>La soundboard sans limite de ton serveur Discord.</p>
     <a class="btn full" href="${esc(API)}/auth/login">${icon('discord')} Se connecter avec Discord</a>
     <div class="hint">Ou tape <code>/appli</code> sur le serveur.</div></div></div>`;
 }
 
 function renderNoGuild() {
-  $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">pog<b>zou</b></div>
-    <p>Pogzou n’est sur aucun de tes serveurs. Triste.</p>
-    <a class="btn full" href="${esc(S.invite)}" target="_blank" rel="noopener">Ajouter Pogzou à un serveur</a>
+  $('#app').innerHTML = `<div class="login"><div class="card"><div class="logo">${LOGO}</div>
+    <p>Soundbot n’est sur aucun de tes serveurs. Triste.</p>
+    <a class="btn full" href="${esc(S.invite)}" target="_blank" rel="noopener">Ajouter Soundbot à un serveur</a>
     <button class="btn ghost full" style="margin-top:10px" id="lo">Se déconnecter</button></div></div>`;
   $('#lo').onclick = logout;
 }
@@ -104,8 +104,7 @@ async function openGuild(id) {
 // ───────── Temps réel ─────────
 function connectWs() {
   S.ws?.close();
-  const url = `${API.replace(/^http/, 'ws')}/ws?t=${encodeURIComponent(S.token)}&g=${S.guild.id}`;
-  const ws = new WebSocket(url);
+  const ws = new WebSocket(`${API.replace(/^http/, 'ws')}/ws?t=${encodeURIComponent(S.token)}&g=${S.guild.id}`);
   S.ws = ws;
   ws.onopen = () => { S.wsTry = 0; };
   ws.onmessage = (ev) => {
@@ -115,8 +114,8 @@ function connectWs() {
     else if (m.type === 'sound') {
       const s = S.sounds.find((x) => x.id === m.id);
       flashPad(m.id, s?.duration);
-      if (m.user && m.user !== S.meG?.name) toast(`<b>${esc(m.user)}</b> a balancé <b>${esc(m.name)}</b>`, '', 1800);
-    } else if (m.type === 'event') toast(m.user ? `<b>${esc(m.user)}</b> ${esc(m.text)}` : esc(m.text), m.user ? 'ok' : '', 3500);
+      if (m.user && m.user !== S.meG?.name) toast(`<b>${esc(m.user)}</b> a balancé ${m.emoji ? esc(m.emoji) + ' ' : ''}<b>${esc(m.name)}</b>`, '', 1800);
+    }
   };
   ws.onclose = (ev) => {
     if (S.ws !== ws) return;
@@ -129,39 +128,24 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && S.guild && (!S.ws || S.ws.readyState > 1)) { S.wsTry = 0; connectWs(); }
 });
 
-function setState(st) { S.state = st; renderTop(); renderPlayer(); }
+function setState(st) { S.state = st; renderTop(); renderVolume(); syncStop(); }
 
 // ───────── Coque ─────────
 function renderShell() {
   $('#app').innerHTML = `<div class="shell">
     <header class="top">
-      <div class="logo">pog<b>zou</b></div>
+      <div class="logo">${LOGO}</div>
       <button class="gsel" id="gsel" title="Changer de serveur"></button>
       <div class="vc" id="vc"></div>
       <button class="me" id="me" title="Compte"></button>
     </header>
-    <main class="main" data-tab="${S.tab}" id="main">
-      <section class="pane board" id="board"></section>
-      <aside class="pane side" id="side"></aside>
-    </main>
-    <div class="mini" id="mini" hidden></div>
-    <nav class="tabs" id="tabs">
-      <button data-t="sons">${icon('grid')}Sons</button>
-      <button data-t="lecteur">${icon('music')}Lecteur</button>
-    </nav>
+    <main class="board" id="board"></main>
+    <button class="btn red stopsb" id="stopSounds" hidden>${icon('stop')}Ta gueule <kbd>Échap</kbd></button>
   </div>`;
   $('#gsel').onclick = pickGuild;
   $('#me').onclick = accountMenu;
-  $('#tabs').onclick = (e) => { const b = e.target.closest('button'); if (b) setTab(b.dataset.t); };
-  $('#mini').onclick = (e) => { if (e.target.closest('[data-a]')) return; setTab('lecteur'); };
-  renderTop(); renderBoard(); renderPlayer(); setTab(S.tab);
-}
-
-function setTab(t) {
-  S.tab = t; store.set('pz_tab', t);
-  $('#main').dataset.tab = t;
-  for (const b of $('#tabs').children) b.classList.toggle('on', b.dataset.t === t);
-  renderMini();
+  $('#stopSounds').onclick = () => control('stopSounds');
+  renderTop(); renderBoard();
 }
 
 function renderTop() {
@@ -181,7 +165,7 @@ function renderTop() {
 function visibleSounds() {
   const q = S.q.trim().toLowerCase();
   let list = S.sounds;
-  if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q));
+  if (q) list = list.filter((s) => s.name.toLowerCase().includes(q) || s.category.toLowerCase().includes(q) || s.emoji === q);
   else if (S.cat === '♥') list = list.filter((s) => S.favorites.includes(s.id));
   else if (S.cat !== '★') list = list.filter((s) => s.category === S.cat);
   return [...list].sort(S.cat === '★' && !q ? (a, b) => b.plays - a.plays || a.name.localeCompare(b.name) : (a, b) => a.name.localeCompare(b.name, 'fr'));
@@ -194,33 +178,59 @@ function renderBoard() {
   const hadFocus = document.activeElement?.id === 'q';
   el.innerHTML = `
     <div class="bar">
-      <label class="search">${icon('search')}<input id="q" type="search" placeholder="Chercher parmi ${S.sounds.length} sons" value="${esc(S.q)}" autocomplete="off"></label>
+      <label class="search">${icon('search')}<input id="q" type="search" placeholder="Chercher parmi ${S.sounds.length} sons" value="${esc(S.q)}" autocomplete="off" enterkeyhint="go">${isTouch ? '' : '<kbd>/</kbd>'}</label>
+      <div class="vol" id="vol"></div>
       <button class="btn" id="addSound">${icon('plus')}<span>Son</span></button>
     </div>
     <div class="chips" id="chips">
       <button class="chip ${S.cat === '★' ? 'on' : ''}" data-c="★">Tous <small>${S.sounds.length}</small></button>
-      <button class="chip ${S.cat === '♥' ? 'on' : ''}" data-c="♥">${icon('star', 'i" style="width:14px;height:14px')}Favoris</button>
+      <button class="chip ${S.cat === '♥' ? 'on' : ''}" data-c="♥">${icon('star', 'i sm')}Favoris</button>
       ${cats.map((c) => `<button class="chip ${S.cat === c ? 'on' : ''}" data-c="${esc(c)}"><i style="background:${catColor(c)}"></i>${esc(c)}</button>`).join('')}
     </div>
-    <div class="pads" id="pads">${padsHtml()}</div>
-    <button class="btn red stopsb" id="stopSounds" ${S.state?.soundsPlaying?.length ? '' : 'hidden'}>${icon('stop')}Ta gueule</button>`;
+    <div class="pads" id="pads"></div>`;
   const q = $('#q');
-  q.oninput = () => { S.q = q.value; $('#pads').innerHTML = padsHtml(); };
+  q.oninput = () => { S.q = q.value; renderPads(); };
+  q.onkeydown = (e) => {
+    if (e.key === 'Enter') { e.preventDefault(); if (S.visible[0]) playSound(S.visible[0].id); }
+    if (e.key === 'Escape') { S.q = ''; q.value = ''; renderPads(); q.blur(); }
+  };
   if (hadFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
   $('#addSound').onclick = () => addSoundSheet();
   $('#chips').onclick = (e) => { const b = e.target.closest('.chip'); if (!b) return; S.cat = b.dataset.c; S.q = ''; store.set('pz_cat', S.cat); renderBoard(); };
-  $('#stopSounds').onclick = () => control('stopSounds');
+  renderVolume();
+  renderPads();
   bindPads();
 }
 
-function padsHtml() {
-  const list = visibleSounds();
-  if (!S.sounds.length) return `<div class="empty" style="grid-column:1/-1"><b>C’est vide ici.</b>Ajoute le premier son, un fichier ou un bout de vidéo.</div><button class="pad add" data-add>${icon('plus')} Ajouter un son</button>`;
-  if (!list.length) return `<div class="empty" style="grid-column:1/-1"><b>${S.cat === '♥' ? 'Pas encore de favoris' : 'Rien trouvé'}</b>${S.cat === '♥' ? 'Ouvre le menu ⋯ d’un son pour l’ajouter.' : 'Essaie un autre mot.'}</div>`;
-  return list.map((s) => `<div class="pad ${S.playing.has(s.id) ? 'live' : ''}" role="button" tabindex="0" data-id="${esc(s.id)}" title="${esc(s.name)}">
+function renderVolume() {
+  const el = $('#vol'); if (!el || !S.state) return;
+  const v = Math.round((S.state.volume ?? 1) * 100);
+  if (el.contains(document.activeElement)) return; // ne pas casser un glissement en cours
+  el.innerHTML = `${icon('vol')}<input type="range" min="0" max="150" value="${v}" aria-label="Volume des sons"><span>${v}%</span>`;
+  const r = $('input', el);
+  const paint = () => { r.style.setProperty('--p', `${r.value / 1.5}%`); $('span', el).textContent = `${r.value}%`; };
+  paint();
+  let t; r.oninput = () => { paint(); clearTimeout(t); t = setTimeout(() => control('volume', r.value / 100), 120); };
+  r.onchange = () => r.blur();
+}
+
+function renderPads() {
+  const el = $('#pads'); if (!el) return;
+  const list = S.visible = visibleSounds();
+  if (!S.sounds.length) {
+    el.innerHTML = `<div class="empty"><b>C’est vide ici.</b>Glisse des fichiers audio ou vidéo n’importe où sur la page, ou enregistre-toi au micro.</div><button class="pad add" data-add>${icon('plus')} Ajouter un son</button>`;
+    return;
+  }
+  if (!list.length) {
+    el.innerHTML = `<div class="empty"><b>${S.cat === '♥' ? 'Pas encore de favoris' : 'Rien trouvé'}</b>${S.cat === '♥' ? 'Ouvre le menu ⋯ d’un son pour l’ajouter.' : 'Essaie un autre mot.'}</div>`;
+    return;
+  }
+  el.innerHTML = list.map((s, i) => `<div class="pad ${S.playing.has(s.id) ? 'live' : ''}" role="button" tabindex="0" data-id="${esc(s.id)}" title="${esc(s.name)}" style="--c:${catColor(s.category)}">
+      ${!isTouch && i < 9 ? `<kbd class="key">${i + 1}</kbd>` : ''}
       ${S.favorites.includes(s.id) ? `<svg class="fav"><use href="#i-star"/></svg>` : ''}
+      ${s.emoji ? `<span class="e">${esc(s.emoji)}</span>` : ''}
       <span class="n">${esc(s.name)}</span>
-      <span class="m"><i style="background:${catColor(s.category)}"></i>${esc(s.category)} · ${s.duration}s</span>
+      <span class="m">${esc(s.category)} · ${secs(s.duration)}</span>
       <button class="more" data-more aria-label="Options">${icon('dots')}</button>
     </div>`).join('');
 }
@@ -243,7 +253,7 @@ function bindPads() {
     press = { long: false, t: setTimeout(() => { press.long = true; navigator.vibrate?.(15); soundMenu(pad.dataset.id); }, 500) };
   };
   const cancel = () => { if (press && !press.long) { clearTimeout(press.t); press = null; } };
-  pads.ontouchmove = cancel; pads.ontouchend = () => { if (press && !press.long) { clearTimeout(press.t); press = null; } };
+  pads.ontouchmove = cancel; pads.ontouchend = cancel;
 }
 
 async function playSound(id) {
@@ -257,24 +267,60 @@ function flashPad(id, dur = 1) {
   S.playing.set(id, setTimeout(() => unflash(id), dur * 1000 + 200));
   const el = document.querySelector(`.pad[data-id="${CSS.escape(id)}"]`);
   if (el) { el.classList.remove('live'); void el.offsetWidth; el.style.setProperty('--d', `${dur}s`); el.classList.add('live'); }
-  const b = $('#stopSounds'); if (b) b.hidden = false;
+  syncStop();
 }
 function unflash(id) {
   S.playing.delete(id);
   document.querySelector(`.pad[data-id="${CSS.escape(id)}"]`)?.classList.remove('live');
-  if (!S.playing.size) { const b = $('#stopSounds'); if (b) b.hidden = true; }
+  syncStop();
+}
+function syncStop() {
+  const b = $('#stopSounds'); if (b) b.hidden = !S.playing.size && !S.state?.soundsPlaying?.length;
 }
 
+// ───────── Raccourcis clavier (PC) ─────────
+document.addEventListener('keydown', (e) => {
+  if (!S.guild || !$('#sheet').hidden || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest?.('input, textarea, select')) return;
+  if (e.key === '/') { e.preventDefault(); $('#q')?.focus(); return; }
+  if (e.key === 'Escape') { control('stopSounds'); return; }
+  if (/^[1-9]$/.test(e.key)) { const s = S.visible[Number(e.key) - 1]; if (s) { e.preventDefault(); playSound(s.id); } }
+});
+
+// Glisser des fichiers n'importe où sur la page = ajout direct
+let dragDepth = 0;
+document.addEventListener('dragenter', (e) => { if (!S.guild || !e.dataTransfer?.types.includes('Files')) return; dragDepth++; document.body.classList.add('dragging'); });
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('dragging'); } });
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+document.addEventListener('drop', (e) => {
+  dragDepth = 0; document.body.classList.remove('dragging');
+  if (!e.dataTransfer?.files.length) return;
+  e.preventDefault();
+  if (!S.guild || !$('#sheet').hidden) return;
+  addSoundSheet([...e.dataTransfer.files]);
+});
+
 // ───────── Menus & feuilles ─────────
-function sheet(html, onMount) {
+let closeSheet = null;
+function sheet(html, onMount, { wide = false } = {}) {
+  closeSheet?.();
   const el = $('#sheet');
-  el.innerHTML = `<div class="box" role="dialog" aria-modal="true">${html}</div>`;
+  el.innerHTML = `<div class="box ${wide ? 'wide' : ''}" role="dialog" aria-modal="true">${html}</div>`;
   el.hidden = false;
-  const close = () => { el.hidden = true; el.innerHTML = ''; document.removeEventListener('keydown', onKey); };
+  const cleanups = [];
+  const close = () => {
+    if (closeSheet !== close) return;
+    closeSheet = null;
+    cleanups.forEach((f) => f());
+    el.hidden = true; el.innerHTML = '';
+    document.removeEventListener('keydown', onKey);
+  };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   document.addEventListener('keydown', onKey);
-  el.onclick = (e) => { if (e.target === el || e.target.closest('[data-close]')) close(); };
-  onMount?.(el.firstChild, close);
+  el.onmousedown = (e) => { el.downOnBg = e.target === el; };
+  el.onclick = (e) => { if ((e.target === el && el.downOnBg) || e.target.closest('[data-close]')) close(); };
+  closeSheet = close;
+  onMount?.(el.firstChild, close, (f) => cleanups.push(f));
   return close;
 }
 
@@ -283,24 +329,27 @@ function soundMenu(id) {
   const s = S.sounds.find((x) => x.id === id); if (!s) return;
   const mine = s.createdBy?.id === S.user.id || S.meG.admin;
   const fav = S.favorites.includes(id);
-  sheet(`<h3>${esc(s.name)}</h3><p class="lead">${esc(s.category)} · ${s.duration}s · joué ${s.plays} fois · par ${esc(s.createdBy?.name || '?')}</p>
+  sheet(`<h3>${s.emoji ? esc(s.emoji) + ' ' : ''}${esc(s.name)}</h3><p class="lead">${esc(s.category)} · ${secs(s.duration)} · joué ${s.plays} fois · par ${esc(s.createdBy?.name || '?')}</p>
     <div class="menu">
       <button data-a="play">${icon('vol')}Balancer dans le vocal</button>
       <button data-a="preview">${icon('play')}Écouter juste pour moi</button>
       <button data-a="fav">${icon('star')}${fav ? 'Retirer des favoris' : 'Ajouter aux favoris'}</button>
+      <a class="mi" href="${esc(s.url)}" download="${esc(s.name)}.mp3">${icon('down')}Télécharger</a>
       ${mine ? `<button data-a="edit">${icon('dots')}Modifier</button><button data-a="del" class="danger">${icon('x')}Supprimer</button>` : ''}
-    </div>`, (box, close) => {
+    </div>`, (box, close, onClose) => {
+    onClose(() => preview?.pause());
     box.onclick = async (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return;
       if (a === 'play') { close(); playSound(id); }
       if (a === 'preview') { preview?.pause(); preview = new Audio(s.url); preview.volume = Math.min(1, s.volume * 0.8); preview.play().catch(() => toast('Lecture bloquée par le navigateur.', 'err')); }
       if (a === 'fav') {
         close();
-        try { const r = await api(`/api/g/${S.guild.id}/sounds/${id}/fav`, { method: 'POST' }); S.favorites = r.favorites; renderBoard(); toast(r.favorite ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); } catch (err) { toast(esc(err.message), 'err'); }
+        try { const r = await api(`/api/g/${S.guild.id}/sounds/${id}/fav`, { method: 'POST' }); S.favorites = r.favorites; renderPads(); toast(r.favorite ? 'Ajouté aux favoris.' : 'Retiré des favoris.'); } catch (err) { toast(esc(err.message), 'err'); }
       }
       if (a === 'edit') { close(); editSoundSheet(s); }
       if (a === 'del') {
-        if (e.target.closest('[data-a]').dataset.sure !== '1') { const b = e.target.closest('[data-a]'); b.dataset.sure = '1'; b.lastChild.textContent = 'Sûr ? Touche encore pour supprimer'; return; }
+        const b = e.target.closest('[data-a]');
+        if (b.dataset.sure !== '1') { b.dataset.sure = '1'; b.lastChild.textContent = 'Sûr ? Touche encore pour supprimer'; return; }
         close();
         try { await api(`/api/g/${S.guild.id}/sounds/${id}`, { method: 'DELETE' }); toast(`<b>${esc(s.name)}</b> supprimé.`); } catch (err) { toast(esc(err.message), 'err'); }
       }
@@ -309,66 +358,269 @@ function soundMenu(id) {
 }
 
 const catOptions = () => [...new Set(S.sounds.map((s) => s.category))].map((c) => `<option value="${esc(c)}">`).join('');
+const defaultCat = () => (S.cat !== '★' && S.cat !== '♥' ? S.cat : '');
+const emojiField = (value = '') => `<label>Emoji<div class="emo"><input type="text" name="emoji" maxlength="16" value="${esc(value)}" placeholder="🙂" autocomplete="off"><div class="picks">${EMOJIS.map((e) => `<button type="button" data-e="${e}">${e}</button>`).join('')}</div></div></label>`;
+const bindEmoji = (box, f) => { $('.picks', box).onclick = (e) => { const b = e.target.closest('[data-e]'); if (b) f.emoji.value = f.emoji.value === b.dataset.e ? '' : b.dataset.e; }; };
 
 function editSoundSheet(s) {
   sheet(`<h3>Modifier</h3><p class="lead">${esc(s.name)}</p>
     <form class="f" id="ef">
       <label>Nom<input type="text" name="name" maxlength="40" required value="${esc(s.name)}"></label>
+      ${emojiField(s.emoji || '')}
       <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" value="${esc(s.category)}"><datalist id="cats">${catOptions()}</datalist></label>
       <label>Volume <span id="vv">${Math.round(s.volume * 100)} %</span><input type="range" name="volume" min="5" max="200" value="${Math.round(s.volume * 100)}"></label>
       <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn">Enregistrer</button></div>
     </form>`, (box, close) => {
     const f = $('#ef', box);
+    bindEmoji(box, f);
     const r = f.volume; const upd = () => { $('#vv', box).textContent = `${r.value} %`; r.style.setProperty('--p', `${(r.value - 5) / 1.95}%`); }; r.oninput = upd; upd();
     f.onsubmit = async (e) => {
       e.preventDefault();
-      try { await api(`/api/g/${S.guild.id}/sounds/${s.id}`, { method: 'PATCH', body: { name: f.name.value, category: f.category.value, volume: r.value / 100 } }); close(); toast('Enregistré.', 'ok'); } catch (err) { toast(esc(err.message), 'err'); }
+      try { await api(`/api/g/${S.guild.id}/sounds/${s.id}`, { method: 'PATCH', body: { name: f.name.value, emoji: f.emoji.value, category: f.category.value, volume: r.value / 100 } }); close(); toast('Enregistré.', 'ok'); } catch (err) { toast(esc(err.message), 'err'); }
     };
   });
 }
 
-function addSoundSheet() {
-  let mode = 'file'; let file = null;
-  sheet(`<h3>Nouveau son</h3><p class="lead">Fichier audio ou vidéo, ou un bout de YouTube, TikTok… ${S.limits.maxSeconds || 30} s max, volume égalisé tout seul.</p>
+// ───────── Ajout de sons ─────────
+const ACCEPT = 'audio/*,video/*,.mp3,.wav,.ogg,.m4a,.opus,.webm,.mp4,.flac,.aac,.mov';
+const baseName = (n) => n.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim().slice(0, 40);
+
+/** Point d'entrée : choix (fichiers / micro), puis éditeur pour 1 son ou liste pour plusieurs. */
+function addSoundSheet(files) {
+  if (files?.length === 1) return editorSheet(files[0], baseName(files[0].name));
+  if (files?.length > 1) return batchSheet(files);
+  sheet(`<h3>Nouveau son</h3><p class="lead">Fichier audio ou vidéo, ou enregistre-toi. ${S.limits.maxSeconds || 30} s max, volume égalisé tout seul.</p>
+    <div class="f">
+      <label class="drop" id="drop"><input type="file" accept="${ACCEPT}" multiple>${icon('plus')}<b>Choisir des fichiers</b><span>ou les glisser ici · plusieurs d’un coup, ça marche</span></label>
+      <button type="button" class="btn ghost full" id="rec">${icon('mic')}Enregistrer au micro</button>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button></div>
+    </div>`, (box) => {
+    const inp = $('input[type=file]', box);
+    inp.onchange = () => inp.files.length && addSoundSheet([...inp.files]);
+    const drop = $('#drop', box);
+    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('has'); };
+    drop.ondragleave = () => drop.classList.remove('has');
+    drop.ondrop = (e) => { e.preventDefault(); e.stopPropagation(); if (e.dataTransfer.files.length) addSoundSheet([...e.dataTransfer.files]); };
+    $('#rec', box).onclick = recordSheet;
+  });
+}
+
+function recordSheet() {
+  const max = S.limits.maxSeconds || 30;
+  sheet(`<h3>Enregistrer</h3><p class="lead">${max} s max. Tu pourras couper le début et la fin juste après.</p>
+    <div class="rec"><button class="recbtn" id="rb" aria-label="Enregistrer"><i></i></button><div class="rt" id="rt">Touche pour commencer</div></div>
+    <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button></div>`, (box, close, onClose) => {
+    let rec = null; let stream = null; let t0 = 0; let timer = null; let chunks = [];
+    const stopAll = () => { clearInterval(timer); stream?.getTracks().forEach((t) => t.stop()); };
+    onClose(() => { if (rec?.state === 'recording') { rec.onstop = null; rec.stop(); } stopAll(); });
+    $('#rb', box).onclick = async () => {
+      if (rec?.state === 'recording') { rec.stop(); return; }
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); } catch { toast('Micro refusé ou introuvable.', 'err'); return; }
+      chunks = [];
+      rec = new MediaRecorder(stream);
+      rec.ondataavailable = (e) => e.data.size && chunks.push(e.data);
+      rec.onstop = () => {
+        stopAll();
+        const type = rec.mimeType || 'audio/webm';
+        const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+        const file = new File(chunks, `enregistrement.${ext}`, { type });
+        editorSheet(file, '');
+      };
+      rec.start(250);
+      t0 = Date.now();
+      $('#rb', box).classList.add('on');
+      timer = setInterval(() => {
+        const el = (Date.now() - t0) / 1000;
+        $('#rt', box).textContent = `${secs(el)} · touche pour arrêter`;
+        if (el >= max + 2) rec.stop();
+      }, 100);
+    };
+  });
+}
+
+/** Un seul son : forme d'onde, poignées début/fin, écoute, nom, emoji, catégorie. */
+function editorSheet(file, name) {
+  const max = S.limits.maxSeconds || 30;
+  sheet(`<h3>Nouveau son</h3><p class="lead" id="fi">${esc(file.name)} · ${(file.size / 1048576).toFixed(1)} Mo</p>
     <form class="f" id="af">
-      <div class="seg"><button type="button" class="on" data-m="file">Fichier</button><button type="button" data-m="url">Lien</button></div>
-      <label class="drop" id="drop"><input type="file" name="file" accept="audio/*,video/*,.mp3,.wav,.ogg,.m4a,.opus,.webm,.mp4"><b>Choisir un fichier</b><span>ou le glisser ici</span></label>
-      <label hidden id="urlRow">Lien<input type="url" name="url" placeholder="https://youtube.com/watch?v=…" inputmode="url"></label>
-      <label>Nom<input type="text" name="name" maxlength="40" placeholder="Ex. Bruh" required></label>
-      <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" placeholder="Mèmes" value="${esc(S.cat !== '★' && S.cat !== '♥' ? S.cat : '')}"><datalist id="cats">${catOptions()}</datalist></label>
-      <div class="row"><label>Début<input type="text" name="start" placeholder="0:00" inputmode="numeric"></label><label>Fin<input type="text" name="end" placeholder="0:05" inputmode="numeric"></label></div>
+      <div class="trim" id="trim"><div class="wload"><span class="spin"></span>Lecture du fichier…</div></div>
+      <label>Nom<input type="text" name="name" maxlength="40" placeholder="Ex. Bruh" required value="${esc(name)}"></label>
+      ${emojiField()}
+      <label>Catégorie<input type="text" name="category" maxlength="24" list="cats" placeholder="Mèmes" value="${esc(defaultCat())}"><datalist id="cats">${catOptions()}</datalist></label>
       <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" id="go">Ajouter</button></div>
-    </form>`, (box, close) => {
-    const f = $('#af', box); const drop = $('#drop', box);
-    $('.seg', box).onclick = (e) => {
-      const b = e.target.closest('[data-m]'); if (!b) return;
-      mode = b.dataset.m;
-      for (const x of $('.seg', box).children) x.classList.toggle('on', x === b);
-      drop.hidden = mode !== 'file'; $('#urlRow', box).hidden = mode !== 'url';
-    };
-    const setFile = (fl) => {
-      file = fl; if (!fl) return;
-      drop.classList.add('has'); drop.querySelector('b').textContent = fl.name; drop.querySelector('span').textContent = `${(fl.size / 1048576).toFixed(1)} Mo`;
-      if (!f.name.value) f.name.value = fl.name.replace(/\.[^.]+$/, '').slice(0, 40);
-    };
-    f.file.onchange = () => setFile(f.file.files[0]);
-    drop.ondragover = (e) => { e.preventDefault(); };
-    drop.ondrop = (e) => { e.preventDefault(); setFile(e.dataTransfer.files[0]); };
+    </form>`, (box, close, onClose) => {
+    const f = $('#af', box);
+    bindEmoji(box, f);
+    let trimmer = null; let manual = null;
+    onClose(() => trimmer?.destroy());
+    if (!name) setTimeout(() => f.name.focus(), 50);
+    decodeFile(file).then((buf) => {
+      if (!box.isConnected) return;
+      trimmer = makeTrimmer($('#trim', box), buf, max);
+    }).catch(() => {
+      // Format que le navigateur ne sait pas lire : le serveur, lui, saura. On passe en saisie manuelle.
+      if (!box.isConnected) return;
+      $('#trim', box).innerHTML = `<p class="note">Aperçu impossible pour ce format, mais le serveur saura le lire. Indique le passage à garder (sinon les ${max} premières secondes).</p>
+        <div class="row"><label>Début<input type="text" name="start" placeholder="0:00" inputmode="decimal"></label><label>Fin<input type="text" name="end" placeholder="0:05" inputmode="decimal"></label></div>`;
+      manual = true;
+    });
     f.onsubmit = async (e) => {
       e.preventDefault();
       const fd = new FormData();
-      if (mode === 'file') { if (!file) return toast('Choisis un fichier.', 'err'); fd.append('file', file); } else {
-        if (!/^https?:\/\//.test(f.url.value)) return toast('Colle un lien valide.', 'err'); fd.append('url', f.url.value);
-      }
-      for (const k of ['name', 'category', 'start', 'end']) fd.append(k, f[k].value.trim());
-      const go = $('#go', box); go.disabled = true; go.innerHTML = '<span class="spin"></span>Ça mouline…';
-      try { const s = await api(`/api/g/${S.guild.id}/sounds`, { method: 'POST', form: fd }); close(); toast(`<b>${esc(s.name)}</b> ajouté. Fais péter.`, 'ok'); } catch (err) { toast(esc(err.message), 'err', 5000); go.disabled = false; go.textContent = 'Ajouter'; }
+      fd.append('file', file);
+      for (const k of ['name', 'category', 'emoji']) fd.append(k, f[k].value.trim());
+      if (trimmer) { fd.append('start', trimmer.start.toFixed(2)); fd.append('end', trimmer.end.toFixed(2)); } else if (manual) { fd.append('start', f.start.value.trim()); fd.append('end', f.end.value.trim()); }
+      const go = $('#go', box); go.disabled = true; go.innerHTML = '<span class="spin"></span>Envoi…';
+      try { const s = await api(`/api/g/${S.guild.id}/sounds`, { method: 'POST', form: fd }); close(); toast(`${s.emoji ? esc(s.emoji) + ' ' : ''}<b>${esc(s.name)}</b> ajouté. Fais péter.`, 'ok'); } catch (err) { toast(esc(err.message), 'err', 5000); go.disabled = false; go.textContent = 'Ajouter'; }
     };
-  });
+  }, { wide: true });
+}
+
+/** Plusieurs fichiers d'un coup : un nom chacun, une catégorie commune, envoi un par un. */
+function batchSheet(files) {
+  const max = S.limits.maxSeconds || 30;
+  files = files.slice(0, 50);
+  sheet(`<h3>${files.length} sons</h3><p class="lead">Chacun garde ses ${max} premières secondes. Pour couper plus finement, ajoute-les un par un.</p>
+    <form class="f" id="bf">
+      <label>Catégorie (pour tous)<input type="text" name="category" maxlength="24" list="cats" placeholder="Mèmes" value="${esc(defaultCat())}"><datalist id="cats">${catOptions()}</datalist></label>
+      <ul class="batch">${files.map((fl, i) => `<li data-i="${i}"><input type="text" maxlength="40" value="${esc(baseName(fl.name))}" aria-label="Nom"><span class="st">${(fl.size / 1048576).toFixed(1)} Mo</span></li>`).join('')}</ul>
+      <div class="actions"><button type="button" class="btn ghost" data-close>Annuler</button><button class="btn" id="go">Tout ajouter</button></div>
+    </form>`, (box, close) => {
+    const f = $('#bf', box);
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const go = $('#go', box); go.disabled = true;
+      let ok = 0;
+      for (const [i, fl] of files.entries()) {
+        const li = $(`li[data-i="${i}"]`, box); if (li.dataset.done) continue;
+        const st = $('.st', li);
+        st.innerHTML = '<span class="spin"></span>';
+        go.innerHTML = `<span class="spin"></span>${i + 1} / ${files.length}`;
+        const fd = new FormData();
+        fd.append('file', fl); fd.append('name', $('input', li).value.trim() || baseName(fl.name)); fd.append('category', f.category.value.trim());
+        try { await api(`/api/g/${S.guild.id}/sounds`, { method: 'POST', form: fd }); li.dataset.done = '1'; li.classList.add('ok'); st.textContent = 'OK'; ok++; } catch (err) { li.classList.add('ko'); st.textContent = err.message.slice(0, 40); st.title = err.message; }
+      }
+      const failed = files.length - box.querySelectorAll('li.ok').length;
+      if (!failed) { close(); toast(`${ok} sons ajoutés. Fais péter.`, 'ok'); return; }
+      toast(`${failed} fichier${failed > 1 ? 's' : ''} refusé${failed > 1 ? 's' : ''}.`, 'err', 4000);
+      go.disabled = false; go.textContent = 'Réessayer les ratés';
+    };
+  }, { wide: true });
+}
+
+let actx = null;
+const audioCtx = () => (actx ??= new (window.AudioContext || window.webkitAudioContext)());
+async function decodeFile(file) {
+  if (file.size > 120 * 1048576) throw new Error('trop gros pour l’aperçu');
+  const ab = await file.arrayBuffer();
+  return await audioCtx().decodeAudioData(ab);
+}
+
+/** Forme d'onde + sélection glissable + écoute de la sélection. */
+function makeTrimmer(root, buf, max) {
+  const dur = buf.duration;
+  let start = 0; let end = Math.min(dur, max);
+  root.innerHTML = `<div class="wave"><canvas></canvas><div class="sel"><i class="h a"></i><i class="h b"></i></div><div class="ph" hidden></div></div>
+    <div class="tbar"><button type="button" class="ib big" data-play aria-label="Écouter la sélection">${icon('play')}</button>
+    <div class="tt"><b data-len></b><span data-range></span></div>
+    <div class="nudge"><button type="button" data-n="a-">‹</button><span>début</span><button type="button" data-n="a+">›</button><button type="button" data-n="b-">‹</button><span>fin</span><button type="button" data-n="b+">›</button></div></div>
+    ${dur > max ? `<p class="note">Le fichier fait ${secs(dur)} : glisse la zone sur le passage à garder (${max} s max).</p>` : ''}`;
+  const wave = $('.wave', root); const cv = $('canvas', root); const sel = $('.sel', root); const ph = $('.ph', root);
+  const W = () => wave.clientWidth;
+
+  // pics par pixel (calculés une fois, redessinés au redimensionnement)
+  let peaks = []; let peaksW = 0;
+  const computePeaks = (w) => {
+    const chans = Array.from({ length: Math.min(2, buf.numberOfChannels) }, (_, c) => buf.getChannelData(c));
+    const n = chans[0].length; const step = n / w; const out = new Float32Array(w);
+    let top = 0;
+    for (let x = 0; x < w; x++) {
+      let m = 0; const a = Math.floor(x * step); const b = Math.min(n, Math.floor((x + 1) * step));
+      const inc = Math.max(1, Math.floor((b - a) / 400)); // échantillonnage : rapide même sur 10 min
+      for (const d of chans) for (let i = a; i < b; i += inc) { const v = Math.abs(d[i]); if (v > m) m = v; }
+      out[x] = m; if (m > top) top = m;
+    }
+    return out.map((v) => v / (top || 1));
+  };
+  const draw = () => {
+    const w = W(); const h = wave.clientHeight; const dpr = devicePixelRatio || 1;
+    if (w !== peaksW) { peaks = computePeaks(w); peaksW = w; }
+    cv.width = w * dpr; cv.height = h * dpr;
+    const g = cv.getContext('2d'); g.scale(dpr, dpr);
+    const xa = (start / dur) * w; const xb = (end / dur) * w;
+    for (let x = 0; x < w; x += 2) {
+      const v = Math.max(0.03, peaks[x]) * (h * 0.9);
+      g.fillStyle = x >= xa && x <= xb ? '#c9cdfb' : '#4e5058';
+      g.fillRect(x, (h - v) / 2, 1.5, v);
+    }
+    sel.style.left = `${xa}px`; sel.style.width = `${Math.max(2, xb - xa)}px`;
+    $('[data-len]', root).textContent = secs(end - start);
+    $('[data-range]', root).textContent = `${clock(start)} → ${clock(end)}`;
+  };
+  const clampSel = (which) => {
+    start = Math.max(0, Math.min(start, dur - 0.1)); end = Math.max(0.1, Math.min(end, dur));
+    if (end - start < 0.1) { if (which === 'a') start = end - 0.1; else end = start + 0.1; }
+    if (end - start > max) { if (which === 'a') end = start + max; else start = end - max; }
+  };
+
+  // glisser : poignée début, poignée fin, ou toute la zone
+  let drag = null;
+  const tAt = (clientX) => ((clientX - wave.getBoundingClientRect().left) / W()) * dur;
+  wave.onpointerdown = (e) => {
+    e.preventDefault();
+    const t = tAt(e.clientX); const px = (x) => (x / dur) * W();
+    const da = Math.abs(px(t) - px(start)); const db = Math.abs(px(t) - px(end));
+    if (Math.min(da, db) < 14) drag = { k: da <= db ? 'a' : 'b' };
+    else if (t > start && t < end) drag = { k: 'move', off: t - start, len: end - start };
+    else { drag = { k: t < start ? 'a' : 'b' }; if (drag.k === 'a') start = t; else end = t; clampSel(drag.k); draw(); }
+    wave.setPointerCapture(e.pointerId);
+    stopPreview();
+  };
+  wave.onpointermove = (e) => {
+    if (!drag) return;
+    const t = Math.max(0, Math.min(dur, tAt(e.clientX)));
+    if (drag.k === 'a') start = t; else if (drag.k === 'b') end = t;
+    else { start = Math.max(0, Math.min(dur - drag.len, t - drag.off)); end = start + drag.len; }
+    clampSel(drag.k === 'move' ? 'a' : drag.k); draw();
+  };
+  wave.onpointerup = wave.onpointercancel = () => { if (drag) { drag = null; playPreview(); } };
+  $('.nudge', root).onclick = (e) => {
+    const n = e.target.closest('[data-n]')?.dataset.n; if (!n) return;
+    const d = n.endsWith('+') ? 0.1 : -0.1;
+    if (n[0] === 'a') start += d; else end += d;
+    clampSel(n[0]); draw(); playPreview();
+  };
+
+  // écoute de la sélection
+  let src = null; let raf = 0;
+  const playBtn = $('[data-play]', root);
+  function stopPreview() {
+    if (src) { src.onended = null; try { src.stop(); } catch {} src = null; }
+    cancelAnimationFrame(raf); ph.hidden = true; playBtn.innerHTML = icon('play');
+  }
+  function playPreview() {
+    stopPreview();
+    const ctx = audioCtx(); ctx.resume();
+    src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+    const t0 = ctx.currentTime; const a = start; const len = end - start;
+    src.start(0, a, len);
+    src.onended = stopPreview;
+    playBtn.innerHTML = icon('stop'); ph.hidden = false;
+    const step = () => { const p = Math.min(len, ctx.currentTime - t0); ph.style.left = `${((a + p) / dur) * W()}px`; if (src) raf = requestAnimationFrame(step); };
+    step();
+  }
+  playBtn.onclick = () => (src ? stopPreview() : playPreview());
+
+  const ro = new ResizeObserver(draw); ro.observe(wave);
+  draw();
+  return {
+    get start() { return start; }, get end() { return end; },
+    destroy() { stopPreview(); ro.disconnect(); },
+  };
 }
 
 function pickGuild() {
-  if (S.guilds.length < 2) return toast(`Pogzou n’est que sur <b>${esc(S.guild.name)}</b>.`);
+  if (S.guilds.length < 2) return toast(`Soundbot n’est que sur <b>${esc(S.guild.name)}</b>.`);
   sheet(`<h3>Serveur</h3><div class="glist">${S.guilds.map((g) => `<button data-g="${esc(g.id)}">${g.icon ? `<img src="${esc(g.icon)}" alt="">` : `<span class="gi">${esc(g.name[0])}</span>`}${esc(g.name)}</button>`).join('')}</div>`, (box, close) => {
     box.onclick = (e) => { const b = e.target.closest('[data-g]'); if (b) { close(); openGuild(b.dataset.g).catch((err) => toast(esc(err.message), 'err')); } };
   });
@@ -376,108 +628,15 @@ function pickGuild() {
 
 function accountMenu() {
   sheet(`<h3>${esc(S.user.name)}</h3><p class="lead">${S.meG.admin ? 'Admin du serveur' : 'Membre'}</p><div class="menu">
-    ${S.state.connected ? `<button data-a="leave">${icon('x')}Faire partir Pogzou du vocal</button>` : `<button data-a="join">${icon('vol')}Faire venir Pogzou</button>`}
-    <a class="btn ghost full" href="${esc(S.invite)}" target="_blank" rel="noopener" style="margin:6px 0">Ajouter Pogzou à un autre serveur</a>
+    ${S.state.connected ? `<button data-a="leave">${icon('x')}Faire partir Soundbot du vocal</button>` : `<button data-a="join">${icon('vol')}Faire venir Soundbot</button>`}
+    ${isTouch ? '' : `<div class="keys"><b>Raccourcis</b><span><kbd>1</kbd>…<kbd>9</kbd> jouer les 9 premiers</span><span><kbd>/</kbd> chercher, <kbd>Entrée</kbd> joue le 1er résultat</span><span><kbd>Échap</kbd> couper les sons</span><span>Glisser des fichiers sur la page pour les ajouter</span></div>`}
+    <a class="btn ghost full" href="${esc(S.invite)}" target="_blank" rel="noopener" style="margin:6px 0">Ajouter Soundbot à un autre serveur</a>
     <button data-a="out" class="danger">Se déconnecter</button></div>`, (box, close) => {
     box.onclick = (e) => {
       const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; close();
       if (a === 'out') logout(); else control(a);
     };
   });
-}
-
-// ───────── Lecteur ─────────
-function renderPlayer() {
-  const el = $('#side'); if (!el) return;
-  const st = S.state; const c = st.current;
-  if (!el.dataset.ready) {
-    el.dataset.ready = '1';
-    el.innerHTML = `<div class="np" id="np"></div>
-      <form class="addq" id="addq"><label class="search">${icon('search')}<input id="qq" type="search" placeholder="Lien ou recherche (tout passe)" autocomplete="off" enterkeyhint="go"></label><button class="btn" id="qgo" aria-label="Ajouter">${icon('plus')}</button></form>
-      <div class="qh"><span id="qcount"></span><span><button id="shuf">Mélanger</button> · <button id="clr">Vider</button></span></div>
-      <ul class="q" id="q"></ul>`;
-    $('#addq').onsubmit = async (e) => {
-      e.preventDefault();
-      const v = $('#qq').value.trim(); if (!v) return;
-      const b = $('#qgo'); b.disabled = true; b.innerHTML = '<span class="spin"></span>';
-      const t = toast(`<span class="spin"></span>Je cherche « ${esc(v.slice(0, 60))} »…`, '', 30000);
-      try { await api(`/api/g/${S.guild.id}/play`, { method: 'POST', body: { query: v } }); $('#qq').value = ''; } catch (err) { toast(esc(err.message), 'err', 5000); }
-      t.remove(); b.disabled = false; b.innerHTML = icon('plus');
-    };
-    $('#shuf').onclick = () => control('shuffle');
-    $('#clr').onclick = () => control('clear');
-    $('#q').onclick = (e) => {
-      const b = e.target.closest('[data-a]'); if (!b) return;
-      control(b.dataset.a, b.closest('li').dataset.id);
-    };
-  }
-  $('#np').innerHTML = `
-    <div class="art ${c?.thumbnail ? '' : 'none'}" ${c?.thumbnail ? `style="background-image:url('${esc(c.thumbnail)}')"` : ''}>${c?.thumbnail ? '' : icon('music')}</div>
-    <h2>${c ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a>` : 'Rien ne joue'}</h2>
-    <div class="sub">${c ? `${st.loading ? 'Chargement… · ' : ''}${esc(c.uploader || c.source || '')}${c.uploader || c.source ? ' · ' : ''}par ${esc(c.requester?.name)}` : 'Colle un lien en dessous. Podcast, vidéo de 3 h, live : tout passe.'}</div>
-    <div class="seek"><input type="range" id="seek" min="0" max="1000" value="0" ${!c || c.live ? 'disabled' : ''} aria-label="Position"><div class="times"><span id="tpos">0:00</span><span>${c ? fmt(c.duration) : '0:00'}</span></div></div>
-    <div class="ctl">
-      <button class="ib ${st.loop !== 'off' ? 'on' : ''}" id="loop" title="Boucle : ${{ off: 'non', queue: 'file', track: 'morceau' }[st.loop]}">${icon('loop')}${st.loop === 'track' ? '<small>1</small>' : ''}</button>
-      <button class="ib" id="prev" ${!c && !st.hasHistory ? 'disabled' : ''} title="Précédent">${icon('prev')}</button>
-      <button class="ib big" id="pp" ${!c ? 'disabled' : ''} title="${st.paused ? 'Lecture' : 'Pause'}">${icon(st.paused || !c ? 'play' : 'pause')}</button>
-      <button class="ib" id="next" ${!c ? 'disabled' : ''} title="Suivant">${icon('next')}</button>
-      <button class="ib" id="stop" ${!c && !st.queueLength ? 'disabled' : ''} title="Tout arrêter">${icon('stop')}</button>
-    </div>
-    <div class="volrow">${icon('vol')}<input type="range" id="vol" min="0" max="150" value="${Math.round(st.volume * 100)}" aria-label="Volume"><span id="vval">${Math.round(st.volume * 100)}%</span></div>`;
-  $('#loop').onclick = () => control('loop');
-  $('#prev').onclick = () => control('prev');
-  $('#pp').onclick = () => control('pause');
-  $('#next').onclick = () => control('skip');
-  $('#stop').onclick = () => control('stop');
-  const vol = $('#vol');
-  const vp = () => { vol.style.setProperty('--p', `${vol.value / 1.5}%`); $('#vval').textContent = `${vol.value}%`; };
-  vp();
-  let vt; vol.oninput = () => { vp(); clearTimeout(vt); vt = setTimeout(() => control('volume', vol.value / 100), 150); };
-  const seek = $('#seek');
-  seek.oninput = () => { S.seeking = true; const d = c?.duration || 0; $('#tpos').textContent = fmt((seek.value / 1000) * d); seek.style.setProperty('--p', `${seek.value / 10}%`); };
-  seek.onchange = () => { S.seeking = false; control('seek', (seek.value / 1000) * (c?.duration || 0)); };
-  tick();
-
-  $('#qcount').textContent = st.queueLength ? `À suivre · ${st.queueLength} · ${fmt(st.queueDuration)}` : 'À suivre';
-  $('#shuf').parentElement.hidden = st.queueLength < 1;
-  $('#q').innerHTML = st.queue.length ? st.queue.map((t, i) => `<li data-id="${esc(t.id)}">
-      <span class="k">${i + 1}</span><span class="th" ${t.thumbnail ? `style="background-image:url('${esc(t.thumbnail)}')"` : ''}></span>
-      <span><div class="t">${esc(t.title)}</div><div class="s">${fmt(t.duration)} · ${esc(t.requester?.name)}</div></span>
-      <span class="a"><button data-a="jump" title="Jouer maintenant">${icon('play')}</button><button data-a="remove" title="Retirer">${icon('x')}</button></span>
-    </li>`).join('') + (st.queueLength > st.queue.length ? `<li><span></span><span></span><span class="s">… et ${st.queueLength - st.queue.length} autres</span></li>` : '')
-    : '<div class="qempty">File vide. Comme ta vie sociale.</div>';
-  renderMini();
-  const b = $('#stopSounds'); if (b && !st.soundsPlaying?.length && !S.playing.size) b.hidden = true;
-}
-
-function position() {
-  const st = S.state; if (!st?.current) return 0;
-  const p = st.position + (st.paused || st.loading ? 0 : (Date.now() - st.at) / 1000);
-  return st.current.duration ? Math.min(p, st.current.duration) : p;
-}
-
-function tick() {
-  const st = S.state; const c = st?.current;
-  const p = position();
-  if (!S.seeking && $('#seek') && c) {
-    const v = c.duration ? (p / c.duration) * 1000 : 0;
-    $('#seek').value = v; $('#seek').style.setProperty('--p', `${v / 10}%`);
-    $('#tpos').textContent = fmt(p);
-  }
-  const pb = $('#mini .pb i'); if (pb && c?.duration) pb.style.width = `${(p / c.duration) * 100}%`;
-}
-setInterval(tick, 500);
-
-function renderMini() {
-  const m = $('#mini'); if (!m) return;
-  const c = S.state?.current;
-  m.hidden = !c || S.tab === 'lecteur';
-  if (!c) return;
-  m.innerHTML = `<span class="th" ${c.thumbnail ? `style="background-image:url('${esc(c.thumbnail)}')"` : ''}></span>
-    <div class="t"><b>${esc(c.title)}</b><span>${S.state.paused ? 'En pause' : fmt(c.duration)}</span></div>
-    <button class="ib" data-a="pp">${icon(S.state.paused ? 'play' : 'pause')}</button><button class="ib" data-a="next">${icon('next')}</button>`;
-  m.querySelector('[data-a=pp]').onclick = () => control('pause');
-  m.querySelector('[data-a=next]').onclick = () => control('skip');
 }
 
 boot();
